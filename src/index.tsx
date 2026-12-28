@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 const backgroundColor = "#fafaef";
@@ -205,7 +206,84 @@ const Page: FunctionComponent<{
     event.preventDefault();
   };
 
+  const lineTop = useRef<number>();
+
+  const cancelLineBreak = () => {
+    if (lineTop.current === undefined) return;
+    lineTop.current = undefined;
+    scrollTo(
+      visualViewport?.pageLeft ?? scrollX,
+      visualViewport?.pageTop ?? scrollY
+    );
+  };
+
+  useEffect(() => {
+    const finishLineBreak = () => {
+      if (lineTop.current === undefined) return;
+      const top = visualViewport?.pageTop ?? scrollY;
+      if (Math.abs(top - lineTop.current) < 1) lineTop.current = undefined;
+    };
+    window.addEventListener("scrollend", finishLineBreak);
+    window.addEventListener("wheel", cancelLineBreak);
+    return () => {
+      window.removeEventListener("scrollend", finishLineBreak);
+      window.removeEventListener("wheel", cancelLineBreak);
+    };
+  }, []);
+
+  const handleLineBreak = () => {
+    if (pointerID !== undefined) return;
+    velocityXRef.current = 0;
+    velocityDecimalXRef.current = 0;
+
+    let minX = Infinity;
+    for (const path of paths) {
+      for (const point of path) minX = Math.min(minX, point.x);
+    }
+
+    const width = visualViewport?.width ?? innerWidth;
+    const height = visualViewport?.height ?? innerHeight;
+    const currentLeft = visualViewport?.pageLeft ?? scrollX;
+    const currentTop = visualViewport?.pageTop ?? scrollY;
+    let left = minX === Infinity ? currentLeft : tileSize / 2 + minX - width / 2;
+    const top = Math.max(lineTop.current ?? currentTop, currentTop) + gridSize;
+
+    // Reserve whole tiles so the grid stays aligned at the canvas edges.
+    const tiles = (size: number) =>
+      Math.max(0, Math.ceil(size / tileSize)) * tileSize;
+    const prepend = tiles(tileSize / 2 - left);
+    const append = tiles(left + width - canvasWidth - tileSize / 2);
+    const below = tiles(top + height - canvasHeight - tileSize / 2);
+    if (prepend || append || below) {
+      flushSync(() => {
+        if (prepend) {
+          dispatchPaths((paths) =>
+            paths.map((path) =>
+              path.map((point) => ({ ...point, x: point.x + prepend }))
+            )
+          );
+        }
+        setCanvasWidth((w) => w + prepend + append);
+        setCanvasHeight((h) => h + below);
+      });
+      if (prepend) {
+        scrollTo(currentLeft + prepend, currentTop);
+        left += prepend;
+      }
+    }
+
+    lineTop.current = top;
+    window.scrollTo({
+      left,
+      top,
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+    });
+  };
+
   const handlePointerDown: PointerEventHandler = (event) => {
+    cancelLineBreak();
     if (typeof pointerID === "number") {
       return;
     }
@@ -535,6 +613,38 @@ const Page: FunctionComponent<{
         onClick={handleClearButtonClick}
       >
         Clear
+      </button>
+
+      <button
+        type="button"
+        aria-label="改行"
+        onClick={handleLineBreak}
+        style={{
+          position: "fixed",
+          right: "calc(env(safe-area-inset-right) + 20px)",
+          bottom: "calc(env(safe-area-inset-bottom) + 20px)",
+          width: 56,
+          height: 56,
+          display: "grid",
+          placeItems: "center",
+          border: 0,
+          borderRadius: "50%",
+          background: "white",
+          color: "#62625c",
+          boxShadow: "0 2px 7px #28291c1c, 0 1px 2px #28291c14",
+          cursor: "pointer",
+        }}
+      >
+        <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M20 5v7a2 2 0 0 1-2 2H4m5.5-5.5L4 14l5.5 5.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
       </button>
     </div>
   );
